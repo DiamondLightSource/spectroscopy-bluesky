@@ -178,11 +178,12 @@ class Processor:
 
         for config in self.processing_config:
             for data_name in config.data_names:
-
                 # Ignore any data names can be interpreted as a number - there is no
                 # 'source' for these. Values for them are added in 'read_new_frames'
                 if self._is_float(data_name):
-                    self.logger.info(f"Interpreting data name '{data_name}' as a number")
+                    self.logger.info(
+                        f"Interpreting data name '{data_name}' as a number"
+                    )
                     continue
 
                 # see which datasource has the data
