@@ -6,6 +6,7 @@ from enum import Enum
 from time import sleep, time
 from typing import Any
 
+import numpy as np
 from h5py import Dataset, File
 from numpy.typing import NDArray
 
@@ -18,6 +19,7 @@ class HdfDataWriter:
         self.writer_options = writer_options
         self.h5_file: File | None = None
         self.h5_datasets: dict[str, Dataset] = {}
+        self.default_dataset_type = np.float32
         self.logger = logging.getLogger(self.__class__.__name__)
 
     def set_file_path(self, file_path: str):
@@ -50,7 +52,10 @@ class HdfDataWriter:
             )
 
             self.h5_datasets[name] = self.h5_file.create_dataset(
-                name, shape=shape, maxshape=maxshape, dtype="f4"
+                name,
+                shape=shape,
+                maxshape=maxshape,
+                dtype=np.dtype(self.default_dataset_type).str,
             )
 
         # enable swmr mode *after* creating the datasets
@@ -173,6 +178,13 @@ class Processor:
 
         for config in self.processing_config:
             for data_name in config.data_names:
+
+                # Ignore any data names can be interpreted as a number - there is no
+                # 'source' for these. Values for them are added in 'read_new_frames'
+                if self._is_float(data_name):
+                    self.logger.info(f"Interpreting data name '{data_name}' as a number")
+                    continue
+
                 # see which datasource has the data
                 source = [s for s in self.all_data_sources if s.has_dataset(data_name)]
 
@@ -251,7 +263,30 @@ class Processor:
             for name, data in all_data.items():
                 self.logger.info(f"{name} - {data.shape}")
             self.last_frame_read = current_latest_frame
+
+        # find data names that look like numbers and add them 1-d numpy float arrays
+        if len(all_data) > 0:
+            for config in self.processing_config:
+                for name in filter(self._is_float, config.data_names):
+                    all_data[name] = np.array([float(name)])
+
         return all_data
+
+    def _is_float(self, number_string: str) -> bool:
+        """Return true if number_string can be safely converted
+        to a floating point (or integer) number:
+
+        Args:
+            number_string (str): number as a string
+
+        Returns:
+            bool:
+        """
+        try:
+            float(number_string)
+            return True
+        except ValueError:
+            return False
 
     def get_frame_number(self):
         return self.last_frame_read
