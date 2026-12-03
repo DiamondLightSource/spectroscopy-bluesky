@@ -188,7 +188,7 @@ class SocketDatasource(Datasource):
     def __init__(self, ip_address: str, data_port=8889):
         self.ip_address = ip_address
         self.data_port = data_port
-        self.scaled_data = False
+        self.scaled_data = True
         self.collected_data = FrameDataCollection()
         self.data_names = []  # Names of all the data captured (from stream header)
         self.poll_interval_secs: float = 0.1

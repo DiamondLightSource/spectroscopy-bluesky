@@ -99,7 +99,7 @@ logging.basicConfig(
 def write_test_file(path: str, num_frames: int = 100):
     index = np.arange(0, num_frames, 1)
     vals = {
-        "functions/index": index,
+        "/functions/index": index,
         "/functions/sin": np.sin(index / 10),
         "/functions/cos": np.cos(index / 10),
     }
@@ -346,6 +346,54 @@ def test_ionchamber_lns(temporary_test_directory, logi0it_config):
         # check calculated values
         expected_lnit0t = calculate_log_i0_it(i0_data[:], it_data[:])
         assert lni0it_data == pytest.approx(expected_lnit0t), "Ionchamber lnI0It values"
+
+
+def test_scalar_operations(temporary_test_directory):
+    original_h5_path = str(temporary_test_directory + "/test_file.h5")
+    processed_h5_path = str(temporary_test_directory + "/test_proc_file.h5")
+
+    write_test_file(original_h5_path, 1000)
+    scalar_val = 10.0
+    processing_configs = [
+        # Take value from sin and add 10 to it
+        ProcessorFunctionOutput("sin_add", np.add, ["/functions/sin", str(scalar_val)]),
+        ProcessorFunctionOutput(
+            "sin_mult", np.multiply, ["/functions/sin", str(scalar_val)]
+        ),
+        ProcessorFunctionOutput(
+            "sin_divide", np.divide, ["/functions/sin", str(scalar_val)]
+        ),
+        # Calculate tan from sin/cos
+        ProcessorFunctionOutput(
+            "tan_processed", np.divide, ["/functions/sin", "/functions/cos"]
+        ),
+    ]
+
+    run_processing([original_h5_path], processed_h5_path, processing_configs)
+
+    with File(processed_h5_path) as processed, File(original_h5_path) as original:
+        # get the orignal data and convert to numpy arrays
+        original_sin_data = get_dataset(original, "/functions/sin")[:]
+        original_cos_data = get_dataset(original, "/functions/cos")[:]
+
+        assert original_sin_data.shape == (1000,)
+        assert original_cos_data.shape == (1000,)
+
+        # Check processed values are correct :
+        assert get_dataset(processed, "sin_add") == pytest.approx(
+            original_sin_data + scalar_val
+        )
+        assert get_dataset(processed, "sin_mult") == pytest.approx(
+            original_sin_data * scalar_val
+        )
+        assert get_dataset(processed, "sin_divide") == pytest.approx(
+            original_sin_data / scalar_val
+        )
+
+        # sin divided by cos
+        assert get_dataset(processed, "tan_processed") == pytest.approx(
+            original_sin_data / original_cos_data
+        )
 
 
 def test_hdf_writer(temporary_test_directory):

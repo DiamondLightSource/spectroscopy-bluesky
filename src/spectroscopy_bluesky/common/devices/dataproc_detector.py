@@ -187,7 +187,7 @@ class DataLogic(DetectorDataLogic):
             StreamResourceInfo(
                 data_key=dataset_name,
                 shape=(),
-                dtype_numpy=np.dtype(np.float64).str,
+                dtype_numpy=np.dtype(np.float32).str,
                 # TODO: make chunk size math actual value used!
                 chunk_shape=(1024,),
                 parameters={"dataset": f"/{dataset_name}"},
