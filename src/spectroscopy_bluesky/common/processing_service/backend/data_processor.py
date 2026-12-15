@@ -6,8 +6,11 @@ from enum import Enum
 from time import sleep, time
 from typing import Any
 
+import numpy as np
 from h5py import Dataset, File
 from numpy.typing import NDArray
+
+from spectroscopy_bluesky.common.processing_service import ShapeParameters
 
 from .data_sources import Datasource
 
@@ -18,7 +21,10 @@ class HdfDataWriter:
         self.writer_options = writer_options
         self.h5_file: File | None = None
         self.h5_datasets: dict[str, Dataset] = {}
+        self.default_dataset_type = np.float32
+        self.default_fill_value = -1.0
         self.logger = logging.getLogger(self.__class__.__name__)
+        self.shape_parameters: dict[str, ShapeParameters] = {}
 
     def set_file_path(self, file_path: str):
         self.file_path = file_path
@@ -30,27 +36,39 @@ class HdfDataWriter:
             self.file_path, mode="w", libver="latest", **self.writer_options
         )
 
+    def add_shape_parameters(self, name: str, shape_params: ShapeParameters):
+        self.shape_parameters[name] = shape_params
+
     def _setup_datasets(self, data: dict[str, NDArray]):
         if self.h5_file is None:
             raise Exception("Cannot setup datasets - no file has been opened!")
 
         self.h5_datasets = {}
         for name, values in data.items():
-            if len(values.shape) == 1:
-                shape = (0,)
+            if name in self.shape_parameters:
+                self.logger.info(f"Dataset '{name} is reshaped to 2-d")
+                initial_shape = (0, 0)
+                maxshape = [None, self.shape_parameters[name].vals_per_row]
             else:
-                shape = tuple([0] * len(values.shape))
+                if len(values.shape) == 1:
+                    initial_shape = (0,)
+                else:
+                    initial_shape = tuple([0] * len(values.shape))
 
-            # set unlimited size for outermost dimension :
-            maxshape = list(values.shape)
-            maxshape[0] = None
+                # set unlimited size for outermost dimension :
+                maxshape = list(values.shape)
+                maxshape[0] = None
 
             self.logger.info(
-                f"Dataset '{name}' : shape = {shape}, maxshape = {maxshape}"
+                f"Dataset '{name}' : shape = {initial_shape}, maxshape = {maxshape}"
             )
 
             self.h5_datasets[name] = self.h5_file.create_dataset(
-                name, shape=shape, maxshape=maxshape, dtype="f4"
+                name,
+                shape=initial_shape,
+                maxshape=maxshape,
+                dtype=np.dtype(self.default_dataset_type).str,
+                fillvalue=self.default_fill_value,
             )
 
         # enable swmr mode *after* creating the datasets
@@ -69,7 +87,20 @@ class HdfDataWriter:
         if len(self.h5_datasets) == 0:
             raise Exception("Cannot add data - no datasets have been setup!")
 
-        for name, data in new_data.items():
+        data_to_reshape = {
+            name: data
+            for name, data in new_data.items()
+            if name in self.shape_parameters
+        }
+
+        normal_data = {
+            name: data for name, data in new_data.items() if name not in data_to_reshape
+        }
+
+        if len(data_to_reshape) > 0:
+            self._add_reshaped_data(data_to_reshape)
+
+        for name, data in normal_data.items():
             num_new_frames = data.shape[0]
             current_shape = self.h5_datasets[name].shape
 
@@ -86,6 +117,80 @@ class HdfDataWriter:
             self.h5_datasets[name][current_shape[0] : new_shape[0]] = data
 
         self.h5_file.flush()
+
+    def _add_reshaped_data(self, new_data: dict[str, NDArray]):
+        # Assume that new_data is collection of 1-d data to be reshaped to 2-d dataset.
+        for name, data in new_data.items():
+            reshape_params = self.shape_parameters[name]
+            num_vals_per_row = reshape_params.vals_per_row
+
+            h5_dataset = self.h5_datasets[name]
+
+            # Make initial dataset shape with 1 row
+            if h5_dataset.shape[0] == 0:
+                new_shape = list(h5_dataset.shape)
+                new_shape[0] = 1
+                new_shape[1] = num_vals_per_row
+                h5_dataset.resize(new_shape)
+
+            h5_last_row_index = h5_dataset.shape[0] - 1
+
+            # get final row of data
+            h5_last_row_data = h5_dataset[-1]
+
+            # find the column indices of the unfilled locations
+            fill_indices = np.where(h5_last_row_data == self.default_fill_value)[0]
+
+            # Determine number of values to be added into the first row
+            num_first_row_vals = min(len(data), len(fill_indices))
+            if num_first_row_vals > 0:
+                # Set values on the unfilled locations
+                row_data = data[0:num_first_row_vals]
+                if reshape_params.get_fill_direction(h5_last_row_index) < 0:
+                    fill_indices = fill_indices[::-1]
+                np.put_along_axis(
+                    h5_last_row_data, fill_indices[0:num_first_row_vals], row_data, 0
+                )
+                h5_dataset[-1] = h5_last_row_data
+
+            # Add any remaining data to subsequent rows
+            vals_left_to_add = len(data) - num_first_row_vals
+            if vals_left_to_add > 0:
+                num_rows_to_add, vals_partial_last_row = divmod(
+                    vals_left_to_add, num_vals_per_row
+                )
+                if vals_partial_last_row > 0:
+                    num_rows_to_add += 1
+
+                # Resize h5 dataset to fit the new rows of data
+                new_shape = list(h5_dataset.shape)
+                new_shape[0] += num_rows_to_add
+                h5_dataset.resize(new_shape)
+
+                # Make 2-d array to store the new row values -
+                # initialised to default fill value
+                new_row_data = (
+                    np.ones((num_rows_to_add, num_vals_per_row))
+                    * self.default_fill_value
+                )
+
+                # Fill up the array with values
+                for i in range(num_rows_to_add):
+                    start_index = num_first_row_vals + i * num_vals_per_row
+                    end_index = min(start_index + num_vals_per_row, len(data))
+                    num_filled_vals = end_index - start_index
+
+                    # Set the values from 1d array
+                    row_data = new_row_data[i]
+                    row_data[0:num_filled_vals] = data[start_index:end_index]
+                    if reshape_params.get_fill_direction(h5_last_row_index + i + 1) < 0:
+                        # reverse the whole row of values including unfilled ones.
+                        row_data[0:num_vals_per_row] = row_data[::-1]
+
+                # Update the h5 dataset with the new data
+                h5_dataset[
+                    h5_last_row_index + 1 : h5_last_row_index + 1 + num_rows_to_add
+                ] = new_row_data[0:num_rows_to_add]
 
     def close(self):
         if self.h5_file is not None:
@@ -173,6 +278,14 @@ class Processor:
 
         for config in self.processing_config:
             for data_name in config.data_names:
+                # Ignore any data names that can be interpreted as a number - there is
+                # no 'source' for these. Values for them are added in 'read_new_frames'
+                if self._is_float(data_name):
+                    self.logger.info(
+                        f"Interpreting data name '{data_name}' as a number"
+                    )
+                    continue
+
                 # see which datasource has the data
                 source = [s for s in self.all_data_sources if s.has_dataset(data_name)]
 
@@ -251,7 +364,30 @@ class Processor:
             for name, data in all_data.items():
                 self.logger.info(f"{name} - {data.shape}")
             self.last_frame_read = current_latest_frame
+
+        # find data names that look like numbers and add them 1-d numpy float arrays
+        if len(all_data) > 0:
+            for config in self.processing_config:
+                for name in filter(self._is_float, config.data_names):
+                    all_data[name] = np.array([float(name)])
+
         return all_data
+
+    def _is_float(self, number_string: str) -> bool:
+        """Return true if number_string can be safely converted
+        to a floating point (or integer) number:
+
+        Args:
+            number_string (str): number as a string
+
+        Returns:
+            bool:
+        """
+        try:
+            float(number_string)
+            return True
+        except ValueError:
+            return False
 
     def get_frame_number(self):
         return self.last_frame_read

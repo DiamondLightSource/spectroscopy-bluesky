@@ -8,6 +8,7 @@ from h5py import Dataset, File
 from numpy.typing import NDArray
 from pandablocks.connections import FrameData
 
+from spectroscopy_bluesky.common.processing_service.api_models import ShapeParameters
 from spectroscopy_bluesky.common.processing_service.backend import (
     Datasource,
     HdfDatasource,
@@ -99,7 +100,7 @@ logging.basicConfig(
 def write_test_file(path: str, num_frames: int = 100):
     index = np.arange(0, num_frames, 1)
     vals = {
-        "functions/index": index,
+        "/functions/index": index,
         "/functions/sin": np.sin(index / 10),
         "/functions/cos": np.cos(index / 10),
     }
@@ -154,6 +155,7 @@ def run_processing(
     input_filepaths: list[str],
     output_filepath: str,
     processing_config: list[ProcessorFunctionOutput],
+    shape_parameters: dict[str, ShapeParameters] | None = None,
 ):
     data_sources: list[Datasource] = []
     for path in input_filepaths:
@@ -162,6 +164,10 @@ def run_processing(
         data_sources.append(source)
 
     hdf_writer = HdfDataWriter(output_filepath)
+    if shape_parameters is not None:
+        for k, v in shape_parameters.items():
+            hdf_writer.add_shape_parameters(k, v)
+
     processor = Processor(data_sources, processing_config, hdf_writer)
     processor.no_new_data_timeout = 0.25
     processor.process_loop_sleep_secs = 0.1
@@ -177,15 +183,16 @@ def start_file_writing(func, file: str, **args):
 
 
 async def start_processing(
-    files_list, output_file, processing_config, sleep_time_secs=0.5
+    files_list,
+    output_file,
+    processing_config,
+    sleep_time_secs=0.5,
+    shape_parameters=None,
 ):
     async def process_data():
         await asyncio.sleep(sleep_time_secs)
         await asyncio.to_thread(
-            run_processing,
-            files_list,
-            output_file,
-            processing_config,
+            run_processing, files_list, output_file, processing_config, shape_parameters
         )
 
     await process_data()
@@ -211,7 +218,6 @@ def test_ffi0(temporary_test_directory, ffi0_config):
     ionchambers_file = str(temporary_test_directory + "/ionchambers.h5")
     detector_file = str(temporary_test_directory + "/detector.h5")
     output_file = str(temporary_test_directory + "/test_ffi0.h5")
-
     total_num_frames = 1000
 
     async def run_test():
@@ -308,11 +314,24 @@ def test_start_processing_before_writing(temporary_test_directory, logi0it_confi
     asyncio.run(run_test())
 
 
-def test_ionchamber_lns(temporary_test_directory, logi0it_config):
+def test_ionchamber_lns(temporary_test_directory, logi0it_config, vals_per_row=50):
     ionchambers_file = str(temporary_test_directory + "/ionchambers.h5")
     output_file = str(temporary_test_directory + "/test_lns.h5")
+    print("Output path : " + ionchambers_file)
 
     total_num_frames = 1000
+
+    shape_params = None
+    expected_shape = (total_num_frames,)
+    if vals_per_row > 1:
+        shape_params = {
+            conf.output_path: ShapeParameters(vals_per_row=vals_per_row)
+            for conf in logi0it_config
+        }
+        num_rows, vals_in_last_row = divmod(total_num_frames, vals_per_row)
+        if vals_in_last_row > 0:
+            num_rows += 1
+        expected_shape = (num_rows, vals_per_row)
 
     async def run_test():
         coro1 = start_file_writing(
@@ -322,7 +341,14 @@ def test_ionchamber_lns(temporary_test_directory, logi0it_config):
             num_writes=10,
             write_sleep=0.05,
         )
-        coro2 = start_processing([ionchambers_file], output_file, logi0it_config)
+
+        coro2 = start_processing(
+            [ionchambers_file],
+            output_file,
+            logi0it_config,
+            sleep_time_secs=1.0,
+            shape_parameters=shape_params,
+        )
         await asyncio.gather(coro1, coro2)
 
     asyncio.run(run_test())
@@ -339,13 +365,61 @@ def test_ionchamber_lns(temporary_test_directory, logi0it_config):
 
         # check shape matches expected number of frames
         for data in i0_data, it_data, lni0it_data, index_data:
-            assert data.shape == (total_num_frames,), (
+            assert data.shape == expected_shape, (
                 f"Ionchamber {data.name} data not correct shape"
             )
 
         # check calculated values
         expected_lnit0t = calculate_log_i0_it(i0_data[:], it_data[:])
         assert lni0it_data == pytest.approx(expected_lnit0t), "Ionchamber lnI0It values"
+
+
+def test_scalar_operations(temporary_test_directory):
+    original_h5_path = str(temporary_test_directory + "/test_file.h5")
+    processed_h5_path = str(temporary_test_directory + "/test_proc_file.h5")
+
+    write_test_file(original_h5_path, 1000)
+    scalar_val = 10.0
+    processing_configs = [
+        # Take value from sin and add 10 to it
+        ProcessorFunctionOutput("sin_add", np.add, ["/functions/sin", str(scalar_val)]),
+        ProcessorFunctionOutput(
+            "sin_mult", np.multiply, ["/functions/sin", str(scalar_val)]
+        ),
+        ProcessorFunctionOutput(
+            "sin_divide", np.divide, ["/functions/sin", str(scalar_val)]
+        ),
+        # Calculate tan from sin/cos
+        ProcessorFunctionOutput(
+            "tan_processed", np.divide, ["/functions/sin", "/functions/cos"]
+        ),
+    ]
+
+    run_processing([original_h5_path], processed_h5_path, processing_configs)
+
+    with File(processed_h5_path) as processed, File(original_h5_path) as original:
+        # get the orignal data and convert to numpy arrays
+        original_sin_data = get_dataset(original, "/functions/sin")[:]
+        original_cos_data = get_dataset(original, "/functions/cos")[:]
+
+        assert original_sin_data.shape == (1000,)
+        assert original_cos_data.shape == (1000,)
+
+        # Check processed values are correct :
+        assert get_dataset(processed, "sin_add") == pytest.approx(
+            original_sin_data + scalar_val
+        )
+        assert get_dataset(processed, "sin_mult") == pytest.approx(
+            original_sin_data * scalar_val
+        )
+        assert get_dataset(processed, "sin_divide") == pytest.approx(
+            original_sin_data / scalar_val
+        )
+
+        # sin divided by cos
+        assert get_dataset(processed, "tan_processed") == pytest.approx(
+            original_sin_data / original_cos_data
+        )
 
 
 def test_hdf_writer(temporary_test_directory):
