@@ -142,6 +142,11 @@ async def start_processor(setup: ProcessorSetup):
 
     hdf_writer = HdfDataWriter(setup.output_file)
 
+    # Pass the data shape parameters to Hdf writer
+    for output in setup.processor_outputs:
+        if output.shape_parameters is not None:
+            hdf_writer.add_shape_parameters(output.output_path, output.shape_parameters)
+
     processing_config = [to_processing_config(step) for step in setup.processor_outputs]
     logging.info(f"Processing config : {processing_config}")
     processor = Processor(

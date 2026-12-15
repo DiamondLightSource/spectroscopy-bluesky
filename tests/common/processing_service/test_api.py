@@ -1,7 +1,7 @@
 import re
 from http import HTTPStatus
 from time import sleep
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +11,9 @@ import spectroscopy_bluesky.common.processing_service.api as api
 from spectroscopy_bluesky.common.processing_service.api_models import (
     ProcessorOutput,
     ProcessorSetup,
+    ShapeParameters,
 )
+from spectroscopy_bluesky.common.processing_service.backend import HdfDataWriter
 
 client = TestClient(api.app)
 client_no_exceptions = TestClient(api.app, raise_server_exceptions=False)
@@ -74,6 +76,14 @@ def test_processor_args(mocker: MockerFixture, processor_setup: ProcessorSetup):
     validate_processor_args(mocker, processor_setup)
 
 
+def test_processor_args_with_shape(
+    mocker: MockerFixture, processor_setup: ProcessorSetup
+):
+    shape_params = ShapeParameters(vals_per_row=20)
+    processor_setup.processor_outputs[0].shape_parameters = shape_params
+    validate_processor_args(mocker, processor_setup)
+
+
 def validate_processor_args(mocker: MockerFixture, setup: ProcessorSetup):
 
     mock_path = api.__name__  # path tp api module
@@ -85,7 +95,7 @@ def validate_processor_args(mocker: MockerFixture, setup: ProcessorSetup):
     mock_hdf_source = mocker.patch(f"{mock_path}.HdfDatasource")
     mock_hdf_source.return_value = mock_hdf
 
-    mock_hdf_writer = MagicMock()
+    mock_hdf_writer = create_autospec(HdfDataWriter)  # MagicMock(spec=HdfDataWriter)
     mock_hdf_output = mocker.patch(f"{mock_path}.HdfDataWriter")
     mock_hdf_output.return_value = mock_hdf_writer
 
@@ -102,6 +112,12 @@ def validate_processor_args(mocker: MockerFixture, setup: ProcessorSetup):
     assert args[1] == [proc_func_output]
 
     assert args[2] == mock_hdf_writer
+
+    if setup.processor_outputs[0].shape_parameters is not None:
+        mock_hdf_writer.add_shape_parameters.assert_called_once_with(
+            setup.processor_outputs[0].output_path,
+            setup.processor_outputs[0].shape_parameters,
+        )
 
     assert kwargs == {
         "no_new_data_timeout": setup.no_new_data_timeout,
