@@ -6,10 +6,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
-    "python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -2993,7 +2993,7 @@ wheels = [
 
 [[package]]
 name = "ophyd-async"
-version = "0.21.3"
+version = "0.23.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bluesky" },
@@ -3006,11 +3006,12 @@ dependencies = [
     { name = "pyyaml" },
     { name = "scanspec" },
     { name = "stamina" },
+    { name = "typing-extensions" },
     { name = "velocity-profile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2a/f6/d1878af8283b63c7af960e160122b0c7d565c6440ec6abd900776388dfce/ophyd_async-0.21.3.tar.gz", hash = "sha256:373b60c432366cb12b8ce40f289826ab53708b2b95d0e6be0c75404ea39bf9c0", size = 679766, upload-time = "2026-09-23T08:37:03.14Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/27/da6e7a827d5ada42d889a73fcf57cc65f87d9035062fa9f5437b5ffaf28c/ophyd_async-0.23.0.tar.gz", hash = "sha256:bf735d44d8a1e7db3e1d5a845270255b79e30f262ae1585311a054f754474881", size = 812942, upload-time = "2026-12-11T17:24:37.015Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6c/01/626bf9585228485b82f0afb4460413f34d2898c8482fab9bfc200be369e1/ophyd_async-0.21.3-py3-none-any.whl", hash = "sha256:63a868c0c64cd2b349983dcce5a46ba9dcea6c922de1f7a3ea92c717f918afd4", size = 261955, upload-time = "2026-09-23T08:37:01.818Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/2c/96c5546c2c49210b2bd057b177c4910139117256729bfab1e4685d13fb05/ophyd_async-0.23.0-py3-none-any.whl", hash = "sha256:584097e71e13da28313fb41f1f3bbf0562ff5555c8c1c250fbc7faa104ec11bf", size = 287313, upload-time = "2026-12-11T17:24:35.95Z" },
 ]
 
 [package.optional-dependencies]
@@ -4584,7 +4585,7 @@ requires-dist = [
     { name = "h5py" },
     { name = "matplotlib" },
     { name = "ophyd" },
-    { name = "ophyd-async", specifier = "==0.21.3" },
+    { name = "ophyd-async", specifier = "==0.23.0" },
     { name = "pandas" },
     { name = "requests" },
     { name = "scipy" },
